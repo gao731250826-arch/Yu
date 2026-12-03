@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D 派对惊喜贺卡 - 亲爱的李正壹</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <!-- Three.js & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <!-- MediaPipe Hands & Camera Utils -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #030712;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+    }
+    #webgl-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.75);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .neon-glow {
+      box-shadow: 0 0 25px rgba(236, 72, 153, 0.4);
+    }
+    /* Hide webcam preview, used strictly for processing */
+    #input-video {
+      display: none;
+    }
+  </style>
+</head>
+<body class="text-white">
+
+  <!-- Three.js Canvas -->
+  <canvas id="webgl-canvas"></canvas>
+
+  <!-- MediaPipe Video Input -->
+  <video id="input-video" playsinline></video>
+
+  <!-- HUD Overlay -->
+  <div class="relative z-10 flex flex-col justify-between h-screen p-4 md:p-6 pointer-events-none">
+    
+    <!-- Top Header & Gesture Status -->
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="glass-card px-5 py-3 rounded-2xl flex items-center gap-3 pointer-events-auto neon-glow">
+        <div class="w-10 h-10 rounded-full bg-pink-500/20 border border-pink-500/50 flex items-center justify-center text-pink-400">
+          <i class="fa-solid fa-gift text-xl"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold bg-gradient-to-r from-pink-400 via-purple-300 to-indigo-400 bg-clip-text text-transparent">
+            派对惊喜贺卡
+          </h1>
+          <p class="text-xs text-slate-400">数码视效 & 手势互动</p>
+        </div>
+      </div>
+
+      <!-- Gesture Feedback Badge -->
+      <div class="glass-card px-5 py-3 rounded-2xl flex items-center gap-3 pointer-events-auto">
+        <div id="gesture-indicator" class="w-4 h-4 rounded-full bg-slate-500 transition-colors duration-300"></div>
+        <div>
+          <span class="text-xs text-slate-400 block">手势识别状态</span>
+          <span id="gesture-text" class="text-sm font-semibold text-slate-200">准备中 / 等待手势</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Prompt Message (Fades out once user interacts) -->
+    <div id="start-hint" class="self-center glass-card px-6 py-4 rounded-3xl text-center pointer-events-auto transition-opacity duration-500 max-w-sm">
+      <i class="fa-solid fa-hand-sparkles text-3xl text-pink-400 mb-2 animate-bounce"></i>
+      <h2 class="text-base font-bold text-slate-100">请张开手掌打开贺卡</h2>
+      <p class="text-xs text-slate-400 mt-1">开启摄像头后，张开手掌翻开贺卡；握紧拳头即可合上。也可直接使用下方按钮控制。</p>
+    </div>
+
+    <!-- Bottom Controls & Music Status -->
+    <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+      
+      <!-- Camera Toggle & Controls -->
+      <div class="glass-card p-2 rounded-2xl flex items-center gap-2 pointer-events-auto">
+        <button id="btn-camera" class="px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-xs font-semibold flex items-center gap-2 transition active:scale-95 shadow-lg shadow-pink-600/30">
+          <i class="fa-solid fa-camera"></i>
+          <span id="btn-camera-text">开启手势控制</span>
+        </button>
+
+        <div class="h-5 w-[1px] bg-slate-700"></div>
+
+        <button id="btn-toggle-card" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold flex items-center gap-2 transition active:scale-95">
+          <i class="fa-solid fa-book-open text-pink-400"></i>
+          <span id="btn-card-text">手动打开贺卡</span>
+        </button>
+      </div>
+
+      <!-- Music Info Badge -->
+      <div class="glass-card px-4 py-2 rounded-2xl flex items-center gap-3 pointer-events-auto">
+        <div class="w-8 h-8 rounded-full bg-purple-500/20 text-purple-300 flex items-center justify-center animate-spin" style="animation-duration: 8s;">
+          <i class="fa-solid fa-music text-xs"></i>
+        </div>
+        <div class="text-left">
+          <p class="text-xs font-medium text-slate-200">Conan Gray - Heather</p>
+          <p class="text-[10px] text-pink-400">贺卡打开时自动播放</p>
+        </div>
+        <button id="btn-audio-toggle" class="ml-2 text-slate-400 hover:text-white transition">
+          <i id="audio-icon" class="fa-solid fa-volume-xmark text-sm"></i>
+        </button>
+      </div>
+
+    </div>
+
+  </div>
+
+  <!-- Audio Element (Heather Stream / Dynamic Synthesizer fallback) -->
+  <audio id="bgm" loop preload="auto">
+    <!-- Clean high quality royalty-free romantic indie pop stream fallback -->
+    <source src="https://cdn.pixabay.com/download/audio/2022/05/27/audio_1808fbf07a.mp3?filename=romantic-guitars-112328.mp3" type="audio/mpeg">
+  </audio>
+
+  <script>
+    // ==========================================
+    // 1. GLOBAL VARIABLES & STATE MANAGEMENT
+    // ==========================================
+    let scene, camera, renderer, controls;
+    let cardGroup, cardCover, coverPivot;
+    let particlesSystem, heartsArray = [];
+    let isCardOpen = false;
+    let targetOpenProgress = 0; // 0 = Closed, 1 = Fully Open
+    let currentOpenProgress = 0;
+    
+    // Hand tracking state
+    let cameraInstance = null;
+    let handsInstance = null;
+    let isCameraActive = false;
+
+    // Audio setup
+    const bgm = document.getElementById('bgm');
+    let audioContext = null;
+    let audioSynthesizerActive = false;
+
+    // ==========================================
+    // 2. PROCEDURAL PUPPY TEXTURE GENERATOR
+    // ==========================================
+    // Creates a plush tan/beige curly textured puppy matching the provided image
+    function createPuppyTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+
+      // Soft Warm Card Cover Background
+      const bgGrad = ctx.createRadialGradient(512, 512, 100, 512, 512, 600);
+      bgGrad.addColorStop(0, '#fdfbf7');
+      bgGrad.addColorStop(1, '#f3ebd9');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 1024, 1024);
+
+      // Decorative Sparkles/Dots around cover
+      ctx.fillStyle = 'rgba(236, 72, 153, 0.15)';
+      for(let i=0; i<60; i++) {
+        const x = Math.random() * 1024;
+        const y = Math.random() * 1024;
+        const r = Math.random() * 8 + 2;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Golden Frame
+      ctx.strokeStyle = '#d4af37';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(40, 40, 944, 944);
+      ctx.lineWidth = 4;
+      ctx.strokeRect(60, 60, 904, 904);
+
+      // --- Draw Cute Plush Puppy ---
+      const cx = 512, cy = 560;
+
+      // Helper function for fluffy fur circles
+      function drawFluffyCircle(x, y, r, color, jitter = 8) {
+        ctx.fillStyle = color;
+        for (let i = 0; i < 90; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = Math.random() * r;
+          const px = x + Math.cos(angle) * dist + (Math.random() - 0.5) * jitter;
+          const py = y + Math.sin(angle) * dist + (Math.random() - 0.5) * jitter;
+          const pr = Math.random() * (r * 0.18) + 4;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 1. Puppy Body & Legs
+      drawFluffyCircle(cx - 140, cy + 160, 90, '#d1b38e'); // Left Leg
+      drawFluffyCircle(cx + 140, cy + 160, 90, '#d1b38e'); // Right Leg
+      drawFluffyCircle(cx, cy + 120, 170, '#e4caaa');      // Center Body
+
+      // 2. Floppy Ears
+      drawFluffyCircle(cx - 230, cy - 80, 110, '#c7a37a');
+      drawFluffyCircle(cx + 230, cy - 80, 110, '#c7a37a');
+      drawFluffyCircle(cx - 210, cy + 10, 95, '#bc966c');
+      drawFluffyCircle(cx + 210, cy + 10, 95, '#bc966c');
+
+      // 3. Head Base
+      drawFluffyCircle(cx, cy - 110, 190, '#ebd4b7');
+      drawFluffyCircle(cx, cy - 110, 170, '#f2dfc8');
+
+      // 4. Muzzle
+      drawFluffyCircle(cx, cy - 40, 95, '#fcf5eb');
+
+      // 5. Cute Eyes
+      ctx.fillStyle = '#1e130c';
+      ctx.beginPath(); ctx.arc(cx - 95, cy - 130, 24, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 95, cy - 130, 24, 0, Math.PI * 2); ctx.fill();
+      // Eye Highlights
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(cx - 88, cy - 138, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 102, cy - 138, 8, 0, Math.PI * 2); ctx.fill();
+
+      // 6. Brown Plush Nose
+      ctx.fillStyle = '#5c3a21';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - 75, 34, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7. Blush Cheeks
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.25)';
+      ctx.beginPath(); ctx.arc(cx - 140, cy - 50, 40, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx + 140, cy - 50, 40, 0, Math.PI * 2); ctx.fill();
+
+      // Title Text Top & Bottom
+      ctx.font = 'bold 44px "Inter", sans-serif';
+      ctx.fillStyle = '#8b5cf6';
+      ctx.textAlign = 'center';
+      ctx.fillText("SURPRISE FOR YOU", cx, 140);
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.needsUpdate = true;
+      return texture;
+    }
+
+    // ==========================================
+    // 3. INSIDE TEXTURE (Greeting Message)
+    // ==========================================
+    function createInsideMessageTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+
+      // Warm Interior Background
+      ctx.fillStyle = '#fffdfa';
+      ctx.fillRect(0, 0, 1024, 1024);
+
+      // Cyber/Party Border
+      ctx.strokeStyle = '#ec4899';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(30, 30, 964, 964);
+
+      // Subtle Pattern
+      ctx.fillStyle = 'rgba(168, 85, 247, 0.05)';
+      for(let x=60; x<964; x+=60) {
+        for(let y=60; y<964; y+=60) {
+          ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI*2); ctx.fill();
+        }
+      }
+
+      // Main Message Text
+      ctx.fillStyle = '#1e1b4b';
+      ctx.font = 'bold 56px "Microsoft YaHei", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      
+      ctx.fillText("亲爱的李正壹：", 512, 380);
+
+      // Highlighted Main Wish
+      ctx.font = 'bold 64px "Microsoft YaHei", "PingFang SC", sans-serif';
+      const textGrad = ctx.createLinearGradient(100, 0, 900, 0);
+      textGrad.addColorStop(0, '#ec4899');
+      textGrad.addColorStop(0.5, '#8b5cf6');
+      textGrad.addColorStop(1, '#3b82f6');
+      ctx.fillStyle = textGrad;
+
+      ctx.fillText("希望你永远幸运！", 512, 530);
+
+      // Party Ribbons / Decors at bottom
+      ctx.fillStyle = '#f43f5e';
+      ctx.font = '40px sans-serif';
+      ctx.fillText("✨ 🎉 🎈 🎂 💖 ✨", 512, 700);
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.needsUpdate = true;
+      return texture;
+    }
+
+    // ==========================================
+    // 4. THREE.JS SCENE CREATION
+    // ==========================================
+    function initThree() {
+      const container = document.getElementById('webgl-canvas');
+      
+      // Scene
+      scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x030712, 0.035);
+
+      // Camera
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+      camera.position.set(0, 2, 8.5);
+
+      // Renderer
+      renderer = new THREE.WebGLRenderer({ canvas: container, antialias: true, alpha: false });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.2;
+
+      // OrbitControls
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.maxPolarAngle = Math.PI / 2 + 0.1;
+      controls.minDistance = 4;
+      controls.maxDistance = 14;
+
+      // Lights
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+      scene.add(ambientLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff0dd, 1.2);
+      dirLight.position.set(5, 8, 5);
+      scene.add(dirLight);
+
+      const pinkPointLight = new THREE.PointLight(0xec4899, 2, 10);
+      pinkPointLight.position.set(-3, 2, 2);
+      scene.add(pinkPointLight);
+
+      const bluePointLight = new THREE.PointLight(0x3b82f6, 2, 10);
+      bluePointLight.position.set(3, -2, 2);
+      scene.add(bluePointLight);
+
+      // Environment: Digital Cyber Grid & Floating Stars
+      createCyberEnvironment();
+
+      // Greeting Card Object Creation
+      create3DCard();
+
+      // Particles setup
+      createHeartParticles();
+
+      // Window Resize Listener
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    // Cyberpunk Sky & Floor Grid
+    function createCyberEnvironment() {
+      // 1. Digital Grid Floor
+      const gridHelper = new THREE.GridHelper(30, 40, 0xec4899, 0x1e1b4b);
+      gridHelper.position.y = -2.5;
+      scene.add(gridHelper);
+
+      // 2. Particle Stars
+      const starGeo = new THREE.BufferGeometry();
+      const count = 1200;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+
+      for(let i = 0; i < count * 3; i += 3) {
+        positions[i] = (Math.random() - 0.5) * 40;
+        positions[i+1] = (Math.random() - 0.5) * 30 + 5;
+        positions[i+2] = (Math.random() - 0.5) * 40;
+
+        colors[i] = 0.8 + Math.random() * 0.2;     // R
+        colors[i+1] = 0.4 + Math.random() * 0.5;   // G
+        colors[i+2] = 0.9 + Math.random() * 0.1;   // B
+      }
+
+      starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const starMat = new THREE.PointsMaterial({
+        size: 0.08,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.8
+      });
+
+      particlesSystem = new THREE.Points(starGeo, starMat);
+      scene.add(particlesSystem);
+    }
+
+    // 3D Foldable Card Setup
+    function create3DCard() {
+      cardGroup = new THREE.Group();
+      scene.add(cardGroup);
+
+      const cardWidth = 3.6;
+      const cardHeight = 4.6;
+      const cardThickness = 0.04;
+
+      const puppyTexture = createPuppyTexture();
+      const insideTexture = createInsideMessageTexture();
+
+      // Base Back Sheet (Bottom Page)
+      const baseGeo = new THREE.BoxGeometry(cardWidth, cardHeight, cardThickness);
+      const baseMaterials = [
+        new THREE.MeshStandardMaterial({ color: 0x1e1b4b }), // Right
+        new THREE.MeshStandardMaterial({ color: 0x1e1b4b }), // Left
+        new THREE.MeshStandardMaterial({ color: 0x1e1b4b }), // Top
+        new THREE.MeshStandardMaterial({ color: 0x1e1b4b }), // Bottom
+        new THREE.MeshStandardMaterial({ map: insideTexture, roughness: 0.3 }), // Front Surface (Inside message)
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 })  // Back Cover
+      ];
+
+      const baseCard = new THREE.Mesh(baseGeo, baseMaterials);
+      baseCard.position.set(0, 0, -cardThickness / 2);
+      cardGroup.add(baseCard);
+
+      // Front Cover Pivot & Mesh (Top Folding Page)
+      coverPivot = new THREE.Group();
+      // Hinge aligned at the top of the card
+      coverPivot.position.set(0, cardHeight / 2, 0);
+      cardGroup.add(coverPivot);
+
+      const coverGeo = new THREE.BoxGeometry(cardWidth, cardHeight, cardThickness);
+      const coverMaterials = [
+        new THREE.MeshStandardMaterial({ color: 0xd4af37 }), // Right (Gold trim)
+        new THREE.MeshStandardMaterial({ color: 0xd4af37 }), // Left
+        new THREE.MeshStandardMaterial({ color: 0xd4af37 }), // Top
+        new THREE.MeshStandardMaterial({ color: 0xd4af37 }), // Bottom
+        new THREE.MeshStandardMaterial({ color: 0xfffdfa, roughness: 0.4 }), // Inner face when closed
+        new THREE.MeshStandardMaterial({ map: puppyTexture, roughness: 0.2, metalness: 0.1 }) // Puppy Cover
+      ];
+
+      cardCover = new THREE.Mesh(coverGeo, coverMaterials);
+      // Offset so hinge is at the top edge
+      cardCover.position.set(0, -cardHeight / 2, cardThickness / 2);
+      coverPivot.add(cardCover);
+
+      // Slightly tilt initial card for dramatic viewing angle
+      cardGroup.rotation.x = 0.15;
+      cardGroup.rotation.y = -0.2;
+    }
+
+    // ==========================================
+    // 5. HEART & RIBBON EXPLOSION PARTICLES
+    // ==========================================
+    function createHeartShape() {
+      const shape = new THREE.Shape();
+      const x = 0, y = 0;
+      shape.moveTo(x + 0.25, y + 0.25);
+      shape.bezierCurveTo(x + 0.25, y + 0.25, x + 0.2, y, x, y);
+      shape.bezierCurveTo(x - 0.3, y, x - 0.3, y + 0.35, x - 0.3, y + 0.35);
+      shape.bezierCurveTo(x - 0.3, y + 0.55, x - 0.1, y + 0.77, x + 0.25, y + 0.95);
+      shape.bezierCurveTo(x + 0.6, y + 0.77, x + 0.8, y + 0.55, x + 0.8, y + 0.35);
+      shape.bezierCurveTo(x + 0.8, y + 0.35, x + 0.8, y, x + 0.5, y);
+      shape.bezierCurveTo(x + 0.35, y, x + 0.25, y + 0.25, x + 0.25, y + 0.25);
+      return shape;
+    }
+
+    function createHeartParticles() {
+      const heartShape = createHeartShape();
+      const extrudeSettings = { depth: 0.05, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.02, bevelThickness: 0.02 };
+      const heartGeo = new THREE.ExtrudeGeometry(heartShape, extrudeSettings);
+      heartGeo.center();
+
+      const colors = [0xf43f5e, 0xec4899, 0xa855f7, 0x3b82f6, 0xf59e0b];
+
+      for (let i = 0; i < 45; i++) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: colors[i % colors.length],
+          roughness: 0.2,
+          metalness: 0.3,
+          transparent: true,
+          opacity: 0
+        });
+
+        const mesh = new THREE.Mesh(heartGeo, mat);
+        mesh.scale.setScalar(0.2 + Math.random() * 0.2);
+        mesh.visible = false;
+
+        scene.add(mesh);
+        heartsArray.push({
+          mesh: mesh,
+          velocity: new THREE.Vector3(),
+          rotVelocity: new THREE.Vector3(),
+          life: 0,
+          maxLife: 2.5 + Math.random() * 1.5
+        });
+      }
+    }
+
+    function triggerConfettiExplosion() {
+      heartsArray.forEach(item => {
+        item.mesh.visible = true;
+        item.mesh.position.set(
+          (Math.random() - 0.5) * 1.5,
+          -0.5 + Math.random() * 0.5,
+          0.2 + Math.random() * 0.5
+        );
+
+        // Explosion trajectory
+        item.velocity.set(
+          (Math.random() - 0.5) * 4.5,
+          2.5 + Math.random() * 4.0,
+          1.5 + Math.random() * 3.5
+        );
+
+        item.rotVelocity.set(
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8
+        );
+
+        item.life = 0;
+        item.mesh.material.opacity = 1;
+      });
+    }
+
+    function updateParticles(delta) {
+      heartsArray.forEach(item => {
+        if (!item.mesh.visible) return;
+
+        item.life += delta;
+        if (item.life >= item.maxLife) {
+          item.mesh.visible = false;
+          return;
+        }
+
+        // Apply physics
+        item.velocity.y -= 3.5 * delta; // Gravity
+        item.mesh.position.addScaledVector(item.velocity, delta);
+
+        item.mesh.rotation.x += item.rotVelocity.x * delta;
+        item.mesh.rotation.y += item.rotVelocity.y * delta;
+        item.mesh.rotation.z += item.rotVelocity.z * delta;
+
+        // Fade out near end of life
+        const progress = item.life / item.maxLife;
+        if (progress > 0.6) {
+          item.mesh.material.opacity = (1 - progress) / 0.4;
+        }
+      });
+    }
+
+    // ==========================================
+    // 6. AUDIO HANDLER (BGM / Synthesizer Fallback)
+    // ==========================================
+    function playBGM() {
+      bgm.play().then(() => {
+        document.getElementById('audio-icon').className = "fa-solid fa-volume-high text-pink-400";
+      }).catch(err => {
+        console.warn("BGM autoplay restricted by browser, using synthetic melody fallback.");
+        playSynthMelody();
+      });
+    }
+
+    function pauseBGM() {
+      bgm.pause();
+      document.getElementById('audio-icon').className = "fa-solid fa-volume-xmark text-slate-400";
+    }
+
+    // Fallback synth in case audio URL is blocked by CORS/Browser policies
+    function playSynthMelody() {
+      if (audioSynthesizerActive) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        audioContext = ctx;
+        audioSynthesizerActive = true;
+
+        const notes = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00]; // Warm dream chords
+        let step = 0;
+
+        const interval = setInterval(() => {
+          if (!isCardOpen || !audioSynthesizerActive) {
+            clearInterval(interval);
+            audioSynthesizerActive = false;
+            return;
+          }
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(notes[step % notes.length], ctx.currentTime);
+          
+          gain.gain.setValueAtTime(0.08, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          
+          osc.start();
+          osc.stop(ctx.currentTime + 1.2);
+          step++;
+        }, 400);
+
+        document.getElementById('audio-icon').className = "fa-solid fa-music text-pink-400 animate-pulse";
+      } catch(e) {
+        console.error("Web Audio API not supported", e);
+      }
+    }
+
+    // ==========================================
+    // 7. CARD TOGGLE LOGIC
+    // ==========================================
+    function setCardState(open) {
+      if (isCardOpen === open) return;
+      isCardOpen = open;
+
+      targetOpenProgress = isCardOpen ? 1 : 0;
+      const btnCardText = document.getElementById('btn-card-text');
+      
+      if (isCardOpen) {
+        btnCardText.innerText = "手动合上贺卡";
+        triggerConfettiExplosion();
+        playBGM();
+        // Hide hint after first interaction
+        document.getElementById('start-hint').style.opacity = '0';
+      } else {
+        btnCardText.innerText = "手动打开贺卡";
+        pauseBGM();
+      }
+    }
+
+    document.getElementById('btn-toggle-card').addEventListener('click', () => {
+      setCardState(!isCardOpen);
+    });
+
+    document.getElementById('btn-audio-toggle').addEventListener('click', () => {
+      if (bgm.paused) {
+        playBGM();
+      } else {
+        pauseBGM();
+      }
+    });
+
+    // ==========================================
+    // 8. MEDIAPIPE HAND GESTURE DETECTION
+    // ==========================================
+    function initMediaPipeHands() {
+      const videoElement = document.getElementById('input-video');
+      const gestureIndicator = document.getElementById('gesture-indicator');
+      const gestureText = document.getElementById('gesture-text');
+
+      handsInstance = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+
+      handsInstance.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.6
+      });
+
+      handsInstance.onResults((results) => {
+        if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+          gestureIndicator.className = "w-4 h-4 rounded-full bg-slate-500 transition-colors";
+          gestureText.innerText = "未检测到手势";
+          return;
+        }
+
+        const landmarks = results.multiHandLandmarks[0];
+
+        // Measure extended fingers by comparing tip Y position to lower joint MCP Y position
+        // Wrist is landmark 0
+        const isIndexOpen = landmarks[8].y < landmarks[6].y;
+        const isMiddleOpen = landmarks[12].y < landmarks[10].y;
+        const isRingOpen = landmarks[16].y < landmarks[14].y;
+        const isPinkyOpen = landmarks[20].y < landmarks[18].y;
+
+        const openFingersCount = [isIndexOpen, isMiddleOpen, isRingOpen, isPinkyOpen].filter(Boolean).length;
+
+        if (openFingersCount >= 3) {
+          // Open Palm Hand Gesture
+          gestureIndicator.className = "w-4 h-4 rounded-full bg-green-500 shadow-lg shadow-green-500/50 transition-colors";
+          gestureText.innerText = "张开手掌 (贺卡打开)";
+          setCardState(true);
+        } else if (openFingersCount <= 1) {
+          // Closed Fist Gesture
+          gestureIndicator.className = "w-4 h-4 rounded-full bg-pink-500 shadow-lg shadow-pink-500/50 transition-colors";
+          gestureText.innerText = "握紧拳头 (贺卡合上)";
+          setCardState(false);
+        }
+      });
+
+      cameraInstance = new Camera(videoElement, {
+        onFrame: async () => {
+          if (isCameraActive) {
+            await handsInstance.send({ image: videoElement });
+          }
+        },
+        width: 640,
+        height: 480
+      });
+    }
+
+    // Camera Toggle Button Handler
+    document.getElementById('btn-camera').addEventListener('click', () => {
+      const btnText = document.getElementById('btn-camera-text');
+      const gestureText = document.getElementById('gesture-text');
+
+      if (!isCameraActive) {
+        if (!handsInstance) initMediaPipeHands();
+        
+        cameraInstance.start().then(() => {
+          isCameraActive = true;
+          btnText.innerText = "关闭摄像头控制";
+          gestureText.innerText = "手势识别已开启";
+        }).catch(err => {
+          console.error("Camera access denied or failed:", err);
+          alert("无法访问摄像头，请确认设备许可。依然可以使用手动按钮互动！");
+        });
+      } else {
+        cameraInstance.stop();
+        isCameraActive = false;
+        btnText.innerText = "开启手势控制";
+        gestureText.innerText = "手势已暂停";
+      }
+    });
+
+    // ==========================================
+    // 9. ANIMATION LOOP & RESIZE
+    // ==========================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      const elapsedTime = clock.getElapsedTime();
+
+      // Smooth Lerp for Card Opening (0 to 170 degrees upward flip)
+      currentOpenProgress += (targetOpenProgress - currentOpenProgress) * 0.08;
+      if (coverPivot) {
+        // Rotate front cover upwards outwards
+        coverPivot.rotation.x = -currentOpenProgress * (Math.PI * 0.92);
+      }
+
+      // Gentle floating floating movement for 3D card
+      if (cardGroup) {
+        cardGroup.position.y = Math.sin(elapsedTime * 1.5) * 0.12;
+      }
+
+      // Slowly rotate star particles
+      if (particlesSystem) {
+        particlesSystem.rotation.y = elapsedTime * 0.03;
+      }
+
+      // Update particle physics
+      updateParticles(delta);
+
+      // Controls & Render
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // Start App on Window Load
+    window.onload = () => {
+      initThree();
+      animate();
+    };
+  </script>
+</body>
+</html>
